@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Study Jarvis</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
+    .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    input, select, textarea, button { width: 100%; padding: 10px; margin-top: 8px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; box-sizing: border-box; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .q { border-top: 1px solid #334155; padding-top: 12px; margin-top: 12px; }
+    pre { white-space: pre-wrap; background: #020617; padding: 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Personal Study Jarvis</h1>
+
+  <div class="card">
+    <h3>1. Setup (Saved Locally)</h3>
+    <input id="apiKey" type="password" placeholder="Gemini API Key (optional for AI mode)" />
+    <div class="row">
+      <input id="examName" placeholder="Target Exam (e.g., SSC / HSSC)" value="Competitive Exam" />
+      <input id="examDate" type="date" />
+    </div>
+    <button onclick="saveConfig()">Save Setup</button>
+  </div>
+
+  <div class="card">
+    <h3>2. Generate Mock Test</h3>
+    <input id="topic" placeholder="Topic (e.g., Indian Polity, Ratio, English)" value="Indian Polity" />
+    <button onclick="generateTest()">Generate 3 Questions</button>
+    <div id="quizBox"></div>
+    <button id="submitBtn" style="display:none; background:#16a34a;" onclick="evaluateTest()">Submit & Analyze</button>
+  </div>
+
+  <div class="card">
+    <h3>3. Weak/Strong Analysis, Notes & Strategy</h3>
+    <pre id="report">Abhi koi test submit nahi hua hai.</pre>
+  </div>
+
+  <script>
+    let currentQuestions = [];
+    const state = JSON.parse(localStorage.getItem("jarvis_state") || '{"history":[]}');
+
+    function saveConfig() {
+      state.apiKey = document.getElementById("apiKey").value.trim();
+      state.examName = document.getElementById("examName").value.trim();
+      state.examDate = document.getElementById("examDate").value;
+      localStorage.setItem("jarvis_state", JSON.stringify(state));
+      alert("Saved!");
+    }
+
+    async function generateTest() {
+      const topic = document.getElementById("topic").value.trim() || "General Studies";
+      if (state.apiKey) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{
+                  parts: [{
+                    text: `Return ONLY valid JSON array of 3 MCQs on "${topic}" for ${state.examName || "Indian govt exams"}. Format: [{"q":"","options":["A","B","C","D"],"ans":0,"note":"short teacher note"}]`
+                  }]
+                }]
+              })
+            }
+          );
+          const data = await res.json();
+          const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const clean = raw.replace(/```json|```/g, "").trim();
+          currentQuestions = JSON.parse(clean);
+          renderQuiz(topic);
+          return;
+        } catch (e) {
+          console.warn("Falling back to offline template:", e);
+        }
+      }
+      currentQuestions = [
+        { q: `${topic}: Key concept check #1?`, options: ["Option A", "Option B", "Option C", "Option D"], ans: 0, note: `Revise core definition & exceptions of ${topic}.` },
+        { q: `${topic}: PYQ pattern question #2?`, options: ["Option A", "Option B", "Option C", "Option D"], ans: 1, note: `Eliminate extreme options first.` },
+        { q: `${topic}: Assertion check #3?`, options: ["Option A", "Option B", "Option C", "Option D"], ans: 2, note: `Make a 3-line formula/rule card.` }
+      ];
+      renderQuiz(topic);
+    }
+
+    function renderQuiz(topic) {
+      const box = document.getElementById("quizBox");
+      box.innerHTML = currentQuestions.map((item, i) => `
+        <div class="q">
+          <b>Q${i + 1} (${topic}):</b> ${item.q}
+          ${item.options.map((opt, idx) => `
+            <label style="display:block; margin-top:4px;">
+              <input type="radio" name="q${i}" value="${idx}" style="width:auto;" /> ${opt}
+            </label>
+          `).join("")}
+        </div>
+      `).join("");
+      document.getElementById("submitBtn").style.display = "block";
+    }
+
+    function evaluateTest() {
+      const topic = document.getElementById("topic").value.trim() || "General Studies";
+      let correct = 0;
+      let notes = [];
+      currentQuestions.forEach((item, i) => {
+        const picked = document.querySelector(`input[name="q${i}"]:checked`);
+        const val = picked ? Number(picked.value) : -1;
+        if (val === item.ans) correct++;
+        else notes.push(`- Q${i + 1}: ${item.note}`);
+      });
+      const pct = Math.round((correct / currentQuestions.length) * 100);
+      state.history.push({ topic, pct, date: new Date().toISOString().slice(0, 10) });
+      localStorage.setItem("jarvis_state", JSON.stringify(state));
+
+      const strong = state.history.filter(h => h.pct >= 67).map(h => h.topic);
+      const weak = state.history.filter(h => h.pct < 67).map(h => h.topic);
+
+      document.getElementById("report").textContent =
+`Score: ${correct}/${currentQuestions.length} (${pct}%) on ${topic}
+Strong Areas: ${[...new Set(strong)].join(", ") || "Still building"}
+Weak Areas: ${[...new Set(weak)].join(", ") || "None yet"}
+
+Teacher Notes (Mistake Fixes):
+${notes.length ? notes.join("\n") : "- Sab sahi! Next level PYQs lagao."}
+
+Today's Strategy:
+- 30 min: Revise weak topics (${[...new Set(weak)].slice(0, 2).join(", ") || topic})
+- 20 min: Timed MCQ drill
+- 10 min: Error log update`;
+    }
+
+    document.getElementById("apiKey").value = state.apiKey || "";
+    document.getElementById("examName").value = state.examName || "Competitive Exam";
+    document.getElementById("examDate").value = state.examDate || "";
+  </script>
+</body>
+</html>
